@@ -7,7 +7,31 @@
 不带参数时读同目录 config.yaml（如果有）。
 只做体检，不保存任何凭据；UUID 不需要，也不会被读取打印。
 """
-import argparse, re, socket, ssl, sys, time
+import argparse, os, re, socket, ssl, sys, time
+from urllib.parse import urlparse
+
+def connect(host, port):
+    """直连，或经 https_proxy 环境变量走 HTTP CONNECT 隧道。"""
+    proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
+    if proxy:
+        p = urlparse(proxy)
+        sock = socket.create_connection((p.hostname, p.port or 3128), timeout=8)
+        req = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+        if p.username:
+            import base64
+            cred = base64.b64encode(f"{p.username}:{p.password or chr(39)+chr(39)}".encode()).decode()
+            req += f"Proxy-Authorization: Basic {cred}\r\n"
+        req += "\r\n"
+        sock.sendall(req.encode())
+        resp = b""
+        while b"\r\n\r\n" not in resp:
+            chunk = sock.recv(4096)
+            if not chunk: break
+            resp += chunk
+        if b" 200 " not in resp.splitlines()[0]:
+            sock.close(); raise OSError("代理 CONNECT 失败: " + resp.splitlines()[0].decode(errors="replace"))
+        return sock
+    return connect(host, port)
 
 def check_dns(host):
     t0 = time.time()
@@ -21,7 +45,7 @@ def check_tls(host, port=443):
     t0 = time.time()
     try:
         ctx = ssl.create_default_context()
-        with socket.create_connection((host, port), timeout=8) as sock:
+        with connect(host, port) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as ss:
                 return ss.version(), (time.time() - t0) * 1000
     except Exception as e:
@@ -37,7 +61,7 @@ def check_ws(host, path, port=443):
     t0 = time.time()
     try:
         ctx = ssl.create_default_context()
-        with socket.create_connection((host, port), timeout=8) as sock:
+        with connect(host, port) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as ss:
                 ss.sendall(req.encode())
                 resp = ss.recv(4096).decode(errors="replace")

@@ -22,6 +22,7 @@ python3 node_check.py --config altare-sg-bettbox-secure2.yaml --repeat 5
 - DNS ❌：隧道域名多半已经变了（服务器重启后临时域名会换），去服务器上看新域名，重新生成配置。
 - TLS ✅、WS ❌：隧道通，但节点服务可能没在跑，或 WS 路径写错了。
 - 全部 ✅：节点活着。延迟是体检机到隧道的，手机上实际延迟以客户端实测为准。
+- 结论带故障分类：`dns_fail` / `tls_fail` / `ws_403` / `ws_404` / `upstream_unreachable` / `*_timeout`，后面跟下一步建议。WS 403 常见于出口代理拦截，先用手机实测确认，别直接判节点坏。
 
 ## 来历
 

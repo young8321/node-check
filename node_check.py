@@ -70,6 +70,27 @@ def check_ws(host, path, port=443):
     except Exception as e:
         return None, str(e)
 
+def classify(stage, detail):
+    """把失败分成能直接行动的类别，返回 (类别, 建议)。"""
+    d = str(detail or "")
+    low = d.lower()
+    if stage == "dns":
+        return "dns_fail", "域名解析不了，隧道多半换了域名或停了，去服务器看新域名"
+    if "timed out" in low or "timeout" in low:
+        return f"{stage}_timeout", "这一步超时，可能是网络拦截、代理误报或服务没响应，先用手机实测确认"
+    if stage == "tls":
+        return "tls_fail", "TLS 握手失败，检查域名/SNI、证书和出口代理拦截"
+    if "403" in d:
+        return "ws_403", "WS 被拒（403），可能是 Cloudflare/出口代理拦截或路径不对，先用手机实测确认，别直接判节点坏"
+    if "404" in d:
+        return "ws_404", "WS 路径不存在（404），检查 WS 路径写对没有"
+    if "502" in d or "503" in d or "504" in d:
+        return "upstream_unreachable", "上游不通（502/503/504），隧道连上了但 sing-box 可能没在跑"
+    if stage == "ws" and d:
+        return "ws_rejected", "WS 没升级成功，检查路径和 sing-box 是否在跑"
+    return f"{stage}_fail", "检查这一步的服务和网络"
+
+
 def parse_config(path):
     text = open(path, encoding="utf-8").read()
     sn = re.search(r"servername:\s*([^\s]+)", text)
@@ -100,10 +121,15 @@ def main():
     ip, dns_ms = check_dns(host)
     print(f"  DNS 解析: {'✅ ' + ip + f' ({dns_ms:.0f}ms)' if ip else '❌ 失败: ' + str(dns_ms)}")
     if not ip:
-        print("结论: 域名解析不了，隧道多半已经换了域名或停了。")
+        kind, advice = classify("dns", dns_ms)
+        print(f"结论: [{kind}] {advice}。")
         return 1
     ver, tls_ms = check_tls(host, port)
     print(f"  TLS 握手: {'✅ ' + ver + f' ({tls_ms:.0f}ms)' if ver else '❌ 失败: ' + str(tls_ms)}")
+    if not ver:
+        kind, advice = classify("tls", tls_ms)
+        print(f"结论: [{kind}] {advice}。")
+        return 1
     repeat = max(1, args.repeat)
     results = [check_ws(host, path, port) for _ in range(repeat)]
     for i, (status, ws_ms) in enumerate(results, 1):
@@ -118,7 +144,9 @@ def main():
         avg = sum(good) / len(good)
         print(f"结论: 节点活着，WS 握手约 {avg:.0f}ms（这是体检机到隧道的延迟，不等于手机实测）。")
         return 0
-    print("结论: 隧道通了但 WS 没升级成功，检查路径对不对、sing-box 还在不在跑。")
+    last_status, last_ms = results[-1]
+    kind, advice = classify("ws", last_status or last_ms)
+    print(f"结论: [{kind}] {advice}。")
     return 1
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@ python3 node_check.py xxx.trycloudflare.com /ws-altare
 
 # 或从 Bettbox / Clash 的 YAML 配置里读 server / port / path
 python3 node_check.py --config altare-sg-bettbox-secure2.yaml
+
+# 重复测几次，看成功率和平均/最快/最慢延迟
+python3 node_check.py --config altare-sg-bettbox-secure2.yaml --repeat 5
 ```
 
 不需要 UUID，也不会读取或打印任何凭据。纯 Python 标准库，零依赖。

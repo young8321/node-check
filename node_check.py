@@ -31,7 +31,7 @@ def connect(host, port):
         if b" 200 " not in resp.splitlines()[0]:
             sock.close(); raise OSError("代理 CONNECT 失败: " + resp.splitlines()[0].decode(errors="replace"))
         return sock
-    return connect(host, port)
+    return socket.create_connection((host, port), timeout=8)
 
 def check_dns(host):
     t0 = time.time()
@@ -88,6 +88,7 @@ def main():
     ap.add_argument("path", nargs="?", default="/ws-altare", help="WS 路径，默认 /ws-altare")
     ap.add_argument("--config", help="Bettbox/Clash YAML 配置文件路径")
     ap.add_argument("--port", type=int, default=443)
+    ap.add_argument("--repeat", type=int, default=1, help="WS 体检重复次数，报成功率和平均/最快/最慢延迟")
     args = ap.parse_args()
     host, port, path = args.host, args.port, args.path
     if args.config:
@@ -103,11 +104,19 @@ def main():
         return 1
     ver, tls_ms = check_tls(host, port)
     print(f"  TLS 握手: {'✅ ' + ver + f' ({tls_ms:.0f}ms)' if ver else '❌ 失败: ' + str(tls_ms)}")
-    status, ws_ms = check_ws(host, path, port)
-    ok = status and "101" in status
-    print(f"  WS 升级: {'✅ ' if ok else '❌ '}{status} ({ws_ms:.0f}ms)" if status else f"  WS 升级: ❌ {ws_ms}")
+    repeat = max(1, args.repeat)
+    results = [check_ws(host, path, port) for _ in range(repeat)]
+    for i, (status, ws_ms) in enumerate(results, 1):
+        ok_i = status and "101" in status
+        label = f"WS 升级[{i}/{repeat}]" if repeat > 1 else "WS 升级"
+        print(f"  {label}: {'✅ ' if ok_i else '❌ '}{status} ({ws_ms:.0f}ms)" if status else f"  {label}: ❌ {ws_ms}")
+    good = [ms for status, ms in results if status and "101" in status]
+    ok = bool(good)
+    if repeat > 1:
+        print(f"  成功率: {len(good)}/{repeat}" + (f"，WS 延迟平均 {sum(good)/len(good):.0f}ms / 最快 {min(good):.0f}ms / 最慢 {max(good):.0f}ms" if good else ""))
     if ok:
-        print(f"结论: 节点活着，WS 握手约 {ws_ms:.0f}ms（这是体检机到隧道的延迟，不等于手机实测）。")
+        avg = sum(good) / len(good)
+        print(f"结论: 节点活着，WS 握手约 {avg:.0f}ms（这是体检机到隧道的延迟，不等于手机实测）。")
         return 0
     print("结论: 隧道通了但 WS 没升级成功，检查路径对不对、sing-box 还在不在跑。")
     return 1
